@@ -74,9 +74,8 @@ When sent by the generated `town_map.html` inspector (`collectEdits()`), `metada
 }
 ```
 
-> [!WARNING]
-> **Known bug in `bundler.py` (line 1387):**
-> `bundler.py` currently builds the `save_structure.php` payload with `town_id: town.town_name`, where `town.town_name` is hardcoded to `"Generated Town"` (line 154). Because `"Generated Town"` is not a valid UUID, `save_structure.php` will reject it with `400 town_id must be a valid UUID` unless `town.town_name` (or a dedicated `town_id` field) is set to the town's UUID.
+> [!NOTE]
+> `bundler.py` embeds both `town_id` (UUID) and `town_name` (distinct human-readable name required via `cli.py generate --name` / `generate.php` `name`). The in-map inspector sends `town_id: town.town_id` to `save_structure.php`.
 
 ---
 

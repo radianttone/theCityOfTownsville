@@ -10,6 +10,7 @@ connect(db_url)                       -> connection
 ensure_schema(conn)                   -> None
 save_town(conn, town_id, name, seed,
           params, terrain, urban)     -> None
+town_name_exists(conn, name)          -> bool
 update_structure_metadata(conn,
     town_id, building_id, metadata)   -> None
 sync_edits(conn, town_id, edits)      -> None
@@ -177,6 +178,16 @@ def ensure_schema(conn) -> None:
     with conn.cursor() as cur:
         cur.execute(ddl)
     conn.commit()
+
+
+def town_name_exists(conn, name: str) -> bool:
+    """Return True if a town with *name* (case-insensitive) already exists."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM towns WHERE lower(name) = lower(%s) LIMIT 1",
+            (name.strip(),),
+        )
+        return cur.fetchone() is not None
 
 
 def save_town(

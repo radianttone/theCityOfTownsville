@@ -69,9 +69,15 @@ def cmd_generate(args: argparse.Namespace) -> int:
 
     seed = args.seed if args.seed is not None else random.randint(0, 2**31 - 1)
     town_id = args.town_id or str(uuid.uuid4())
+    town_name = (args.name or "").strip()
     output_path = args.output
 
+    if not town_name:
+        _eprint("ERROR: --name must be a non-empty, distinct town name.")
+        return 1
+
     _eprint(f"Town ID  : {town_id}")
+    _eprint(f"Town Name: {town_name}")
     _eprint(f"Seed     : {seed}")
     _eprint(f"Output   : {output_path}")
 
@@ -149,7 +155,10 @@ def cmd_generate(args: argparse.Namespace) -> int:
         try:
             conn = db_mod.connect(args.db_url)
             db_mod.ensure_schema(conn)
-            db_mod.save_town(conn, town_id, f"town-{town_id[:8]}", seed, params, terrain, urban)
+            if db_mod.town_name_exists(conn, town_name):
+                _eprint(f"ERROR: A town named {town_name!r} already exists. Please choose a distinct name.")
+                return 1
+            db_mod.save_town(conn, town_id, town_name, seed, params, terrain, urban)
         except Exception as exc:
             _eprint(f"ERROR persisting to database: {exc}")
             return 1
@@ -158,7 +167,11 @@ def cmd_generate(args: argparse.Namespace) -> int:
     # ── Stage 7: Bundle output ───────────────────────────────────────────────
     t0 = _stage("Bundling output …")
     try:
-        bundler.bundle(terrain, urban, manifest, enrichment, args.api_endpoint, output_path)
+        bundler.bundle(
+            terrain, urban, manifest, enrichment, args.api_endpoint, output_path,
+            town_id=town_id,
+            town_name=town_name,
+        )
     except Exception as exc:
         _eprint(f"ERROR during bundling: {exc}")
         return 1
@@ -280,7 +293,11 @@ def cmd_enrich(args: argparse.Namespace) -> int:
     # ── Re-bundle ────────────────────────────────────────────────────────────
     t0 = _stage("Bundling enriched output …")
     try:
-        bundler.bundle(terrain, urban, manifest, enrichment, None, output_path)
+        bundler.bundle(
+            terrain, urban, manifest, enrichment, None, output_path,
+            town_id=town_id,
+            town_name=(town.get("name") or (params or {}).get("town_name") or f"Town {town_id[:8]}"),
+        )
     except Exception as exc:
         _eprint(f"ERROR during bundling: {exc}")
         return 1
@@ -401,6 +418,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Generate a new procedural town.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
+    gen.add_argument("--name", type=str, required=True, help="Distinct name for this town generation.")
     gen.add_argument("--prompt", type=str, default=None, help="Natural-language description of the town.")
     gen.add_argument("--population", type=int, default=10_000, help="Target population.")
     gen.add_argument("--home-ratio", type=float, default=0.6, dest="home_ratio", help="Fraction of buildings that are residences (0–1).")

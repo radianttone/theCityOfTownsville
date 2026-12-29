@@ -9,9 +9,11 @@ and produces a single self-contained town_map.html file with:
     click inspector drawer, and multiple export modes.
 """
 
+import html as _html
 import json
 import math
 import os
+import uuid
 
 
 # ---------------------------------------------------------------------------
@@ -25,6 +27,8 @@ def bundle(
     enrichment: list = None,
     api_endpoint: str = None,
     output_path: str = "town_map.html",
+    town_id: str = None,
+    town_name: str = None,
 ) -> None:
     """
     Bundle all town data into a single self-contained HTML file.
@@ -38,8 +42,24 @@ def bundle(
     enrichment : optional list of enrichment dicts keyed by id
     api_endpoint : optional URL string embedded in HTML config
     output_path  : path to write the .html file
+    town_id      : UUID string identifying the town (generated if omitted)
+    town_name    : human-readable distinct town name (validated non-empty if supplied)
     """
-    data_blob = _build_data_blob(terrain, urban, manifest, enrichment, api_endpoint)
+    resolved_id = str(town_id).strip() if town_id is not None else str(uuid.uuid4())
+    if not resolved_id:
+        raise ValueError("town_id must be a non-empty string.")
+    if town_name is not None:
+        resolved_name = town_name.strip()
+        if not resolved_name:
+            raise ValueError("town_name must be a non-empty string.")
+    else:
+        resolved_name = "Generated Town"
+
+    data_blob = _build_data_blob(
+        terrain, urban, manifest, enrichment, api_endpoint,
+        town_id=resolved_id,
+        town_name=resolved_name,
+    )
     html = _build_html(data_blob, terrain, urban)
     with open(output_path, "w", encoding="utf-8") as fh:
         fh.write(html)
@@ -50,7 +70,10 @@ def bundle(
 # Data preparation
 # ---------------------------------------------------------------------------
 
-def _build_data_blob(terrain, urban, manifest, enrichment, api_endpoint):
+def _build_data_blob(
+    terrain, urban, manifest, enrichment, api_endpoint,
+    town_id: str = None, town_name: str = "Generated Town",
+):
     """Build the JSON data blob that is embedded in the HTML."""
 
     # --- heightfield ---
@@ -151,7 +174,8 @@ def _build_data_blob(terrain, urban, manifest, enrichment, api_endpoint):
                            for p in spline])
 
     blob = {
-        "town_name": "Generated Town",
+        "town_id": town_id or str(uuid.uuid4()),
+        "town_name": town_name,
         "buildings": buildings_arr,
         "building_meta": building_meta,
         "roads": roads_out,
@@ -230,7 +254,7 @@ def _build_html(data_blob, terrain, urban):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Town Map — {data_blob['town_name']}</title>
+<title>Town Map — {_html.escape(str(data_blob['town_name']))}</title>
 <style>
 {css}
 </style>
@@ -238,7 +262,7 @@ def _build_html(data_blob, terrain, urban):
 <body>
 <div id="app">
   <header>
-    <h1 id="town-title">{data_blob['town_name']}</h1>
+    <h1 id="town-title">{_html.escape(str(data_blob['town_name']))}</h1>
     <div id="tab-bar">
       <button class="tab-btn active" data-tab="elevation">Elevation Relief</button>
       <button class="tab-btn" data-tab="districts">Districts &amp; Features</button>
@@ -1384,7 +1408,7 @@ function initAtlasMap(town) {
   /* ---- Save to DB ---- */
   document.getElementById('insp-save-db').addEventListener('click', function() {
     if (!selectedId || !town.api_endpoint) return;
-    var payload = { town_id: town.town_name, building_id: selectedId, metadata: collectEdits() };
+    var payload = { town_id: town.town_id, building_id: selectedId, metadata: collectEdits() };
     document.getElementById('insp-status').textContent = 'Saving…';
     fetch(town.api_endpoint, {
       method: 'POST',
@@ -1421,7 +1445,7 @@ function initAtlasMap(town) {
   document.getElementById('btn-export-edits-sql').addEventListener('click',  _exportEditsSQL);
 
   function _exportEditsJSON() {
-    var out = { town: town.town_name, edits: edits };
+    var out = { town_id: town.town_id, town: town.town_name, edits: edits };
     downloadBlob(new Blob([JSON.stringify(out, null, 2)], {type:'application/json'}), 'town_edits.json');
   }
   function _exportEditsSQL() {

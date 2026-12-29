@@ -1,0 +1,11 @@
+; PostgreSQL / PostGIS connection config
+; Copy this file to db.conf (gitignored) and fill in your credentials.
+; Environment variables (TOWN_DB_DSN, TOWN_DB_USER, TOWN_DB_PASS) override
+; values in this file when set.
+
+[postgresql]
+host = localhost
+port = 5432
+dbname =
+user =
+password =

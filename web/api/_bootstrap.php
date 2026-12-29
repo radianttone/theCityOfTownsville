@@ -10,6 +10,20 @@ define('MAPGEN_PYTHON', getenv('MAPGEN_PYTHON') ?: 'python3');
 // MAPGEN_STORAGE_DIR: folder outside webroot where per-user generated HTMLs are saved.
 define('MAPGEN_STORAGE_DIR', rtrim(getenv('MAPGEN_STORAGE_DIR') ?: (sys_get_temp_dir() . '/mapgen_towns'), '/'));
 define('MAPGEN_API_ENDPOINT', getenv('MAPGEN_API_ENDPOINT') ?: '/api/save_structure.php');
+// MAPGEN_DB_CONFIG: shared INI file (db.conf) containing [postgresql] credentials.
+define('MAPGEN_DB_CONFIG', getenv('MAPGEN_DB_CONFIG') ?: (MAPGEN_DIR . '/db.conf'));
+
+function load_db_config(): array
+{
+    if (!is_file(MAPGEN_DB_CONFIG) || !is_readable(MAPGEN_DB_CONFIG)) {
+        return [];
+    }
+    $parsed = parse_ini_file(MAPGEN_DB_CONFIG, true, INI_SCANNER_RAW);
+    if (!is_array($parsed) || !isset($parsed['postgresql']) || !is_array($parsed['postgresql'])) {
+        return [];
+    }
+    return $parsed['postgresql'];
+}
 
 function json_response(int $status, array $payload): never
 {
@@ -65,12 +79,29 @@ function get_pdo(): PDO
         return $pdo;
     }
 
-    $dsn  = getenv('TOWN_DB_DSN');
-    $user = getenv('TOWN_DB_USER');
-    $pass = getenv('TOWN_DB_PASS') ?: '';
+    $dsn  = getenv('TOWN_DB_DSN') ?: '';
+    $user = getenv('TOWN_DB_USER') ?: '';
+    $pass = getenv('TOWN_DB_PASS');
+    $pass = ($pass === false) ? '' : $pass;
 
-    if (!$dsn || !$user) {
-        error_log('mapgen web: missing TOWN_DB_DSN or TOWN_DB_USER env vars');
+    if ($dsn === '' || $user === '') {
+        $cfg = load_db_config();
+        if ($dsn === '' && !empty($cfg['dbname'])) {
+            $host = trim((string) ($cfg['host'] ?? 'localhost')) ?: 'localhost';
+            $port = trim((string) ($cfg['port'] ?? '5432')) ?: '5432';
+            $dbname = trim((string) $cfg['dbname']);
+            $dsn = "pgsql:host={$host};port={$port};dbname={$dbname}";
+        }
+        if ($user === '' && !empty($cfg['user'])) {
+            $user = trim((string) $cfg['user']);
+        }
+        if ($pass === '' && array_key_exists('password', $cfg)) {
+            $pass = (string) $cfg['password'];
+        }
+    }
+
+    if ($dsn === '' || $user === '') {
+        error_log('mapgen web: missing TOWN_DB_DSN/TOWN_DB_USER env vars and db.conf credentials');
         json_response(500, ['ok' => false, 'error' => 'Server database configuration error.']);
     }
 

@@ -86,10 +86,18 @@ if ($rawSeed === null || $rawSeed === '') {
 $enrich = !empty($body['enrich']);
 
 // ── Prepare output path ──────────────────────────────────────────────────────
-$townId = uuidv4();
 if ($name === '') {
-    $name = 'Town ' . substr($townId, 0, 8);
+    json_response(400, ['ok' => false, 'error' => 'A distinct town name is required.']);
 }
+
+$pdo = get_pdo();
+$dupStmt = $pdo->prepare('SELECT 1 FROM user_towns WHERE LOWER(name) = LOWER($1) LIMIT 1');
+$dupStmt->execute([$name]);
+if ($dupStmt->fetchColumn() !== false) {
+    json_response(409, ['ok' => false, 'error' => 'A town with that name already exists. Please choose a distinct name.']);
+}
+
+$townId = uuidv4();
 
 $userDir = MAPGEN_STORAGE_DIR . '/' . $user['id'];
 if (!is_dir($userDir) && !mkdir($userDir, 0750, true) && !is_dir($userDir)) {
@@ -105,6 +113,7 @@ $args = [
     $cliPath,
     'generate',
     '--town-id', $townId,
+    '--name', $name,
     '--population', (string) $population,
     '--home-ratio', (string) $homeRatio,
     '--small-biz-ratio', (string) $smallBizRatio,
@@ -150,7 +159,6 @@ if ($exitCode !== 0 || !is_file($outFile)) {
 $fileSize = (int) filesize($outFile);
 
 // ── Save ownership record in PostgreSQL ──────────────────────────────────────
-$pdo = get_pdo();
 $ins = $pdo->prepare('
     INSERT INTO user_towns
         (id, user_id, name, prompt, population, era, industry_type, seed, file_path, file_size)

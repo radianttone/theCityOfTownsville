@@ -9,6 +9,7 @@ venv/
 # Environment & secrets
 .env
 .env.*
+db.conf
 
 # Runtime / generated data
 web/data/

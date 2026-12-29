@@ -390,7 +390,8 @@ class TestDB(unittest.TestCase):
                                    "schema.sql")
         self.assertTrue(os.path.isfile(schema_path),
                         "schema.sql must exist alongside db.py")
-        content = open(schema_path, encoding="utf-8").read().lower()
+        with open(schema_path, encoding="utf-8") as fh:
+            content = fh.read().lower()
         self.assertIn("create", content)
         self.assertIn("postgis", content)
         self.assertIn("structures", content)
@@ -521,6 +522,8 @@ class TestBundler(unittest.TestCase):
         cls._tmpfile.close()
         cls._output_path = cls._tmpfile.name
 
+        cls._town_id = "550e8400-e29b-41d4-a716-446655440000"
+        cls._town_name = "Port Aurelia"
         bundler.bundle(
             cls.terrain,
             cls.urban,
@@ -528,6 +531,8 @@ class TestBundler(unittest.TestCase):
             enrichment=cls.enrichment,
             api_endpoint=None,
             output_path=cls._output_path,
+            town_id=cls._town_id,
+            town_name=cls._town_name,
         )
         with open(cls._output_path, encoding="utf-8") as fh:
             cls._html = fh.read()
@@ -538,6 +543,24 @@ class TestBundler(unittest.TestCase):
             os.unlink(cls._output_path)
         except OSError:
             pass
+
+    def test_bundle_embeds_town_id_and_name(self):
+        data = self._get_town_data_json()
+        self.assertEqual(data.get("town_id"), self._town_id)
+        self.assertEqual(data.get("town_name"), self._town_name)
+        self.assertIn("town_id: town.town_id", self._html)
+        self.assertNotIn("town_id: town.town_name", self._html)
+
+    def test_bundle_rejects_blank_town_name(self):
+        with self.assertRaises(ValueError):
+            bundler.bundle(
+                self.terrain,
+                self.urban,
+                self.manifest,
+                output_path=self._output_path,
+                town_id=self._town_id,
+                town_name="   ",
+            )
 
     def test_bundle_creates_file(self):
         self.assertTrue(os.path.isfile(self._output_path))

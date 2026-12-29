@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS towns (
     created_at      TIMESTAMPTZ      NOT NULL DEFAULT now()
 );
 
+-- Case-insensitive unique constraint on town names
+CREATE UNIQUE INDEX IF NOT EXISTS idx_towns_name_unique
+    ON towns (lower(name));
+
 -- Index for spatial queries on the road network
 CREATE INDEX IF NOT EXISTS idx_towns_road_network
     ON towns USING GIST (road_network);

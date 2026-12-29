@@ -15,9 +15,11 @@ systemd unit, or shell) without editing code:
 
 from __future__ import annotations
 
+import configparser
 import os
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 # 1. Folder outside/below the webroot (Python modules, cli.py, schema.sql)
 MAPGEN_DIR: Path = Path(
@@ -36,9 +38,54 @@ API_ENDPOINT: str | None = (
 
 # Derived & storage paths
 SCHEMA_PATH: Path = MAPGEN_DIR / "schema.sql"
+DB_CONFIG_PATH: Path = Path(
+    os.getenv("MAPGEN_DB_CONFIG") or (MAPGEN_DIR / "db.conf")
+)
 STORAGE_DIR: Path = Path(
     os.getenv("MAPGEN_STORAGE_DIR") or (MAPGEN_DIR / "web" / "data")
 )
+
+
+def _strip_optional_quotes(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
+
+
+def load_db_config(path: Path | None = None) -> dict[str, str]:
+    """Read [postgresql] settings from db.conf without %-interpolation."""
+    cfg_path = path or DB_CONFIG_PATH
+    if not cfg_path.is_file():
+        return {}
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(cfg_path, encoding="utf-8")
+    if not parser.has_section("postgresql"):
+        return {}
+    return {
+        k: _strip_optional_quotes(v)
+        for k, v in parser.items("postgresql")
+    }
+
+
+def get_db_url(override: str | None = None) -> str | None:
+    """Resolve a PostgreSQL connection URL from override, env, or db.conf."""
+    if override:
+        return override
+    for env_key in ("MAPGEN_DB_URL", "DATABASE_URL"):
+        val = os.getenv(env_key, "").strip()
+        if val:
+            return val
+    cfg = load_db_config()
+    dbname = cfg.get("dbname", "")
+    user = cfg.get("user", "")
+    if not dbname or not user:
+        return None
+    host = cfg.get("host") or "localhost"
+    port = cfg.get("port") or "5432"
+    password = cfg.get("password", "")
+    auth = f"{quote(user, safe='')}:{quote(password, safe='')}" if password else quote(user, safe="")
+    return f"postgresql://{auth}@{host}:{port}/{quote(dbname, safe='')}"
 
 # Default CLI output: use WEB_ROOT/town_map.html when MAPGEN_WEB_ROOT is set,
 # otherwise write to town_map.html in the current working directory.
