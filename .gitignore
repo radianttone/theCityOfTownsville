@@ -15,6 +15,9 @@ db.conf
 web/data/
 edits.sql
 
+# Local planning notes
+next-step-integration-plan.md
+
 # OS / editor
 .DS_Store
 Thumbs.db

@@ -1,99 +1,69 @@
 <?php
-// save_structure.php — POST endpoint: update a building's metadata in the town DB.
-// Part of the Town Map Generator web companion.
+// save_structure.php — Authenticated POST endpoint: update a building's metadata
+// in the town PostgreSQL/PostGIS database for a town owned by the logged-in user.
 
-header('Content-Type: application/json');
+declare(strict_types=1);
 
-// ── 1. Method guard ─────────────────────────────────────────────────────────
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    echo json_encode(['ok' => false, 'error' => 'method not allowed']);
-    exit;
+require_once __DIR__ . '/_bootstrap.php';
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    json_response(405, ['ok' => false, 'error' => 'Method not allowed.']);
 }
 
-// ── 2. Parse body ───────────────────────────────────────────────────────────
-$raw  = file_get_contents('php://input');
-$body = json_decode($raw, true);
+$user = require_auth();
+$body = read_json_body();
 
-if (!is_array($body)) {
-    http_response_code(400);
-    echo json_encode(['ok' => false, 'error' => 'invalid JSON body']);
-    exit;
-}
-
-// ── 3. Validate fields ──────────────────────────────────────────────────────
 $townId     = $body['town_id']     ?? null;
 $buildingId = $body['building_id'] ?? null;
 $metadata   = $body['metadata']    ?? null;
 
-$uuidPattern = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
-
-if ($townId === null || !preg_match($uuidPattern, (string) $townId)) {
-    http_response_code(400);
-    echo json_encode(['ok' => false, 'error' => 'town_id must be a valid UUID']);
-    exit;
+if (!is_string($townId) || !is_valid_uuid($townId)) {
+    json_response(400, ['ok' => false, 'error' => 'town_id must be a valid UUID.']);
 }
 
-if ($buildingId === null || !is_int($buildingId)) {
-    http_response_code(400);
-    echo json_encode(['ok' => false, 'error' => 'building_id must be an integer']);
-    exit;
+if (!is_int($buildingId)) {
+    json_response(400, ['ok' => false, 'error' => 'building_id must be an integer.']);
 }
 
-if ($metadata === null || (!is_array($metadata) && !is_object($metadata))) {
-    http_response_code(400);
-    echo json_encode(['ok' => false, 'error' => 'metadata must be an array or object']);
-    exit;
+if (!is_array($metadata) && !is_object($metadata)) {
+    json_response(400, ['ok' => false, 'error' => 'metadata must be an array or object.']);
 }
 
-// ── 4. Database connection ───────────────────────────────────────────────────
-$dsn  = getenv('TOWN_DB_DSN');
-$user = getenv('TOWN_DB_USER');
-$pass = getenv('TOWN_DB_PASS');
-
-if (!$dsn || !$user) {
-    http_response_code(500);
-    error_log('save_structure: missing TOWN_DB_DSN or TOWN_DB_USER env vars');
-    echo json_encode(['ok' => false, 'error' => 'server configuration error']);
-    exit;
-}
+$pdo = get_pdo();
 
 try {
-    $pdo = new PDO($dsn, $user, $pass, [
-        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES   => false,
-    ]);
-
-    // ── 5. Parameterized update ──────────────────────────────────────────────
-    // PostgreSQL positional params ($1, $2, $3) used directly via PDO.
-    $sql  = 'UPDATE structures
-                SET metadata   = $1::jsonb,
-                    updated_at = now()
-              WHERE town_id    = $2::uuid
-                AND building_id = $3';
-
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute([
-        json_encode($metadata),   // $1 — serialize back to JSON string for ::jsonb cast
-        $townId,                  // $2 — UUID string
-        $buildingId,              // $3 — integer
-    ]);
-
-    // ── 6. Row-count check ───────────────────────────────────────────────────
-    if ($stmt->rowCount() === 0) {
-        http_response_code(404);
-        echo json_encode(['ok' => false, 'error' => 'building not found']);
-        exit;
+    // Verify the authenticated user owns this town before updating structures.
+    $ownStmt = $pdo->prepare('
+        SELECT 1
+          FROM user_towns
+         WHERE id = $1::uuid
+           AND user_id = $2
+         LIMIT 1
+    ');
+    $ownStmt->execute([$townId, $user['id']]);
+    if ($ownStmt->fetchColumn() === false) {
+        json_response(404, ['ok' => false, 'error' => 'Town not found.']);
     }
 
-    http_response_code(200);
-    echo json_encode(['ok' => true, 'building_id' => $buildingId]);
+    $stmt = $pdo->prepare('
+        UPDATE structures
+           SET metadata   = $1::jsonb,
+               updated_at = now()
+         WHERE town_id     = $2::uuid
+           AND building_id = $3
+    ');
+    $stmt->execute([
+        json_encode($metadata, JSON_UNESCAPED_SLASHES),
+        $townId,
+        $buildingId,
+    ]);
 
+    if ($stmt->rowCount() === 0) {
+        json_response(404, ['ok' => false, 'error' => 'Building not found.']);
+    }
+
+    json_response(200, ['ok' => true, 'building_id' => $buildingId]);
 } catch (PDOException $e) {
-    // Log the real error server-side; never expose it to the client.
     error_log('save_structure PDOException: ' . $e->getMessage());
-    http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => 'db error']);
+    json_response(500, ['ok' => false, 'error' => 'Database error.']);
 }
-// No closing ?> tag (PSR-2 / PHP best practice — prevents accidental whitespace output)

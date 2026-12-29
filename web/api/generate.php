@@ -119,6 +119,7 @@ $args = [
     '--small-biz-ratio', (string) $smallBizRatio,
     '--seed', (string) $seed,
     '--output', $outFile,
+    '--use-db',
 ];
 
 if ($prompt !== '')         array_push($args, '--prompt', $prompt);
@@ -139,6 +140,8 @@ $descriptors = [
 ];
 $env = $_ENV;
 $env['PYTHONPATH'] = MAPGEN_DIR . (isset($env['PYTHONPATH']) ? ':' . $env['PYTHONPATH'] : '');
+$env['MAPGEN_DIR'] = MAPGEN_DIR;
+$env['MAPGEN_DB_CONFIG'] = MAPGEN_DB_CONFIG;
 
 $proc = proc_open($cmd, $descriptors, $pipes, MAPGEN_DIR, $env);
 if (!is_resource($proc)) {

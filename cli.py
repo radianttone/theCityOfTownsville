@@ -149,11 +149,15 @@ def cmd_generate(args: argparse.Namespace) -> int:
         _done(t0)
 
     # ── Stage 6 (optional): Persist to DB ───────────────────────────────────
-    if args.db_url:
+    db_url = config.get_db_url(args.db_url) if (args.db_url or args.use_db) else None
+    if args.use_db and not db_url:
+        _eprint("ERROR: --use-db was specified, but no DB config was found in db.conf or environment.")
+        return 1
+    if db_url:
         import db as db_mod
         t0 = _stage("Saving town to database …")
         try:
-            conn = db_mod.connect(args.db_url)
+            conn = db_mod.connect(db_url)
             db_mod.ensure_schema(conn)
             if db_mod.town_name_exists(conn, town_name):
                 _eprint(f"ERROR: A town named {town_name!r} already exists. Please choose a distinct name.")
@@ -431,6 +435,7 @@ def _build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--seed", type=int, default=None, help="RNG seed (random if omitted).")
     gen.add_argument("--output", type=str, default=config.DEFAULT_OUTPUT, help="Output HTML path.")
     gen.add_argument("--db-url", type=str, default=None, dest="db_url", help="Database connection URL.")
+    gen.add_argument("--use-db", action="store_true", default=False, dest="use_db", help="Persist town to PostgreSQL using db.conf / env vars (keeps credentials off argv).")
     gen.add_argument("--api-endpoint", type=str, default=config.API_ENDPOINT, dest="api_endpoint", help="API endpoint embedded in the bundle.")
     gen.add_argument("--enrich", action="store_true", default=False, help="Run Stage 2 AI enrichment after generation.")
     gen.add_argument("--town-id", type=str, default=None, dest="town_id", help="Override the auto-generated town UUID.")
