@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Town Map Generator — My Towns &amp; Downloads</title>
+<style>
+  :root {
+    --bg: #0f141b;
+    --panel: #171f2b;
+    --border: #263244;
+    --text: #e6edf5;
+    --muted: #8ea0b5;
+    --accent: #4ea1ff;
+    --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 700; font-size: 1.05rem; }
+  nav { display: flex; gap: 16px; align-items: center; }
+  nav a {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 0.92rem;
+    padding: 6px 10px;
+    border-radius: 6px;
+  }
+  nav a.active, nav a:hover { color: var(--text); background: #202b3b; }
+  .user-pill { display: none; align-items: center; gap: 10px; font-size: 0.88rem; color: var(--muted); }
+  main { max-width: 960px; margin: 32px auto; padding: 0 18px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 24px;
+  }
+  h1 { margin: 0 0 8px; font-size: 1.3rem; }
+  p.sub { margin: 0 0 18px; color: var(--muted); font-size: 0.92rem; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td {
+    text-align: left;
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9rem;
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    display: inline-block;
+    padding: 6px 11px;
+    border-radius: 6px;
+    text-decoration: none;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: #223044;
+    color: var(--text);
+  }
+  .btn.primary { background: var(--accent); color: #08111c; border-color: var(--accent); }
+  .btn.danger { background: transparent; color: var(--err); border-color: #5c2b2b; }
+  button.secondary {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Town Map Generator</div>
+  <nav>
+    <a href="index.html">Generate Town</a>
+    <a href="downloads.html" class="active">My Towns &amp; Downloads</a>
+    <div id="user-pill" class="user-pill">
+      <span id="nav-username"></span>
+      <button id="logout-btn" class="secondary" type="button">Sign Out</button>
+    </div>
+  </nav>
+</header>
+
+<main>
+  <section id="gate-card" class="card hidden">
+    <h1>Sign in required</h1>
+    <p class="sub">Please sign in or create an account on the <a href="index.html" style="color:var(--accent);">Generate Town</a> page to view and download your generated towns.</p>
+  </section>
+
+  <section id="list-card" class="card hidden">
+    <h1>My Generated Towns</h1>
+    <p class="sub">Only towns generated under your account are shown here.</p>
+    <div id="status" class="sub">Loading…</div>
+    <table id="towns-table" class="hidden">
+      <thead>
+        <tr>
+          <th>Town</th>
+          <th>Details</th>
+          <th>Seed</th>
+          <th>Size</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="towns-body"></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+(function () {
+  const gateCard = document.getElementById('gate-card');
+  const listCard = document.getElementById('list-card');
+  const userPill = document.getElementById('user-pill');
+  const navUsername = document.getElementById('nav-username');
+  const statusEl = document.getElementById('status');
+  const tableEl = document.getElementById('towns-table');
+  const bodyEl = document.getElementById('towns-body');
+
+  function esc(str) {
+    const d = document.createElement('div');
+    d.textContent = str ?? '';
+    return d.innerHTML;
+  }
+
+  async function loadTowns() {
+    const r = await fetch('api/towns.php');
+    if (!r.ok) {
+      statusEl.textContent = 'Could not load towns.';
+      return;
+    }
+    const data = await r.json();
+    const towns = data.towns || [];
+    if (!towns.length) {
+      tableEl.classList.add('hidden');
+      statusEl.innerHTML = 'No towns yet. <a href="index.html" style="color:var(--accent);">Generate your first town</a>.';
+      return;
+    }
+    statusEl.textContent = '';
+    tableEl.classList.remove('hidden');
+    bodyEl.innerHTML = '';
+    towns.forEach((t) => {
+      const tr = document.createElement('tr');
+      const details = [
+        `Pop: ${t.population}`,
+        t.era ? `Era: ${t.era}` : null,
+        t.industry_type ? `Industry: ${t.industry_type}` : null,
+      ].filter(Boolean).join(' • ');
+      tr.innerHTML = `
+        <td><strong>${esc(t.name)}</strong><br><span style="color:var(--muted);font-size:0.82rem;">${esc(t.prompt || 'No prompt')}</span></td>
+        <td>${esc(details)}<br><span style="color:var(--muted);font-size:0.8rem;">${esc(t.created_at)}</span></td>
+        <td><code>${esc(String(t.seed))}</code></td>
+        <td>${(t.file_size / 1024).toFixed(1)} KB</td>
+        <td class="actions">
+          <a class="btn primary" href="${esc(t.view_url)}" target="_blank" rel="noopener">View</a>
+          <a class="btn" href="${esc(t.download_url)}">Download</a>
+          <button class="btn danger" data-del="${esc(t.id)}" type="button">Delete</button>
+        </td>
+      `;
+      bodyEl.appendChild(tr);
+    });
+
+    bodyEl.querySelectorAll('[data-del]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-del');
+        if (!confirm('Delete this generated town?')) return;
+        const dr = await fetch('api/towns.php?id=' + encodeURIComponent(id), { method: 'DELETE' });
+        if (dr.ok) loadTowns();
+      });
+    });
+  }
+
+  async function init() {
+    try {
+      const r = await fetch('api/auth.php');
+      if (!r.ok) {
+        gateCard.classList.remove('hidden');
+        return;
+      }
+      const d = await r.json();
+      userPill.style.display = 'flex';
+      navUsername.textContent = 'Signed in as ' + d.user.username;
+      listCard.classList.remove('hidden');
+      await loadTowns();
+    } catch (_) {
+      gateCard.classList.remove('hidden');
+    }
+  }
+
+  document.getElementById('logout-btn').addEventListener('click', async () => {
+    await fetch('api/auth.php?action=logout', { method: 'POST' });
+    window.location.href = 'index.html';
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>

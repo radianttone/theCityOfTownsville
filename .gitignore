@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Environment & secrets
+.env
+.env.*
+
+# Runtime / generated data
+web/data/
+edits.sql
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*~

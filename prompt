@@ -1,0 +1,58 @@
+Build a resource-efficient procedural town generator in Python that accepts runtime demographic parameters, town-character modifiers, and a short natural-language prompt, translates the prompt via the Google AI Studio (Gemini) API into structured geographic and urban-character parameters, generates matching terrain and urban layouts, persists spatial geometries to PostgreSQL + PostGIS, optionally enriches structures with editable metadata, and compiles the interactive result into a single, self-contained, zero-dependency static HTML file (`town_map.html`) that works both offline as a static download and online with a lightweight PHP-FPM (`nginx-light`) save endpoint.
+
+### 1. System Constraints & Architecture
+- **Server-Side Efficiency:** Minimize RAM and CPU usage. Use `numpy`, `shapely`, and Python's standard library (`urllib.request`, `json`, `argparse`) for core generation. Keep database dependencies optional (`psycopg` / `psycopg2` imported lazily only when `--db-url` is provided) so generation can run cleanly with or without a live DB connection.
+- **Compact Data Representation:** Quantize all exported geometry coordinates to 1 decimal place. Store building footprints as compact flat arrays `[id, x, y, width, height, angle, zone_type_id]` alongside a separate lookup dictionary `building_meta` keyed by `id` inside an embedded `<script type="application/json">` tag in the HTML output.
+- **Self-Contained Output:** The generated `.html` file must require zero external CDNs, fonts, or local servers. All CSS, JavaScript, WebGL shaders, and inline SVGs must be bundled directly into the single HTML artifact.
+
+### 2. CLI & Programmatic Entrypoints (Two-Stage Workflow)
+Provide a clean CLI interface (`argparse`) and importable functions supporting both fast base generation and an optional second-stage structure enrichment/database step:
+- **Stage 1 — Core Generation (`generate` subcommand or default):**
+  - `--prompt` (optional string describing terrain and/or town vibe)
+  - `--population` (int, e.g., 25000)
+  - `--home-ratio` (float 0.0–1.0, proportion of single-family homes vs. apartments)
+  - `--small-biz-ratio` (float 0.0–1.0, proportion of small businesses vs. large businesses/industrial)
+  - `--era`, `--grid-regularity`, `--density`, `--green-space`, `--industry-type` (optional town-character overrides)
+  - `--seed` (optional int)
+  - `--output` (filepath for the generated `.html` bundle, e.g., `town_map.html`)
+  - `--db-url` (optional PostgreSQL connection string; persists generated town, road network, and PostGIS structure polygons to Postgres)
+  - `--api-endpoint` (optional relative URL, e.g., `/api/save_structure.php`, embedded in the HTML config so hosted maps can POST edits live)
+- **Stage 2 — Optional Structure Enrichment (`enrich` subcommand — decoupled & non-critical):**
+  - Accepts an existing `town_id` from `--db-url` OR a previously exported town HTML/JSON file, populates procedural or AI-assisted metadata on structures (building name, business category, employee/resident count, street address, notes, custom key-value tags), updates PostgreSQL `JSONB` metadata if connected, and re-bundles `town_map.html`.
+
+### 3. Google AI Studio / Gemini Parameter Interpreter (`prompt_ai.py`)
+- **Zero-Dependency REST Integration:** Read `GEMINI_API_KEY` from the environment and call `https://googleapis.com` using `urllib.request` with `responseMimeType: "application/json"` and `responseSchema`. Gracefully fall back to defaults if offline or unconfigured.
+- **Extracted Variables:** Extract both geography (`landform_type`, `relief_intensity`, `ridge_orientation_deg`, `water_features`, `named_features`) and town character (`inferred_era`, `inferred_grid_regularity`, `inferred_density`, `inferred_green_space`, `inferred_industry_type`, `town_name`, `district_names`). Explicit CLI flags always override AI-inferred values.
+
+### 4. Procedural Generation & Optional Enrichment Pipeline (Python)
+1. **Demographic-to-Asset Compiler (`compiler.py`):** Convert `population`, `--home-ratio`, and `--small-biz-ratio` (modulated by `density`, `era`, and `industry_type`) into exact lot and building footprint manifests, assigning each structure a deterministic integer `id`.
+2. **Parametric Runtime Geography (`terrain.py`):** Generate a 128×128 `numpy` heightfield with directional ridges, coastal shelves, carved river channels, and named centerline splines.
+3. **Character-Driven Road Network & Spatial Zoning (`urban.py`):** Route arterials/rail along low-slope cost-maps, generate street grids modulated by `grid_regularity` and `era`, allocate `green_space`, score blocks, place large industrial footprints first, and subdivide remaining blocks via Oriented Bounding Box (OBB) splitting with road frontage.
+4. **Optional Structure Metadata Enricher (`enrich.py`):** Decoupled second-pass module that assigns realistic street addresses (derived from nearest road segment), procedural business/residential names, occupancy/job counts, and custom `tags` (`dict`) to each building `id`. Can run via `--enrich` flag or later as a standalone second pass.
+
+### 5. PostgreSQL + PostGIS Persistence Layer (`db.py` & `schema.sql`)
+- **PostGIS Spatial Schema:** Include `schema.sql` (`CREATE EXTENSION IF NOT EXISTS postgis;`) creating two tables using planar local meter coordinates (SRID `0`):
+  - `towns (id UUID PRIMARY KEY, name TEXT, seed INT, params JSONB, terrain_data JSONB, road_network GEOMETRY(MultiLineString, 0), districts JSONB, created_at TIMESTAMPTZ DEFAULT now())`
+  - `structures (town_id UUID REFERENCES towns(id) ON DELETE CASCADE, building_id INT, zone_type TEXT, geom GEOMETRY(Polygon, 0), center_x REAL, center_y REAL, width REAL, height REAL, angle REAL, metadata JSONB DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY (town_id, building_id))`
+  - Add a `GIST` spatial index on `structures(geom)` and `towns(road_network)`, plus a `GIN` index on `structures(metadata)` for fast spatial and attribute queries.
+- **Bulk WKB/WKT Insert & Sync:** Use `shapely` to construct rotated building polygons, bulk-insert via `ST_GeomFromText` / `ST_GeomFromWKB`, update `metadata` JSONB during Stage 2 enrichment, and support syncing offline browser JSON edit diffs (`cli.py sync-edits --db-url ... --edits town_edits.json`).
+
+### 6. Lightweight `nginx-light` + PHP-FPM Companion (`web/` directory)
+Include minimal, production-ready companion files for hosting on `nginx-light` with PHP-FPM (`pdo_pgsql`):
+- `web/api/save_structure.php`: Receives `POST` JSON `{ "town_id": "...", "building_id": 123, "metadata": {...} }`, validates inputs, executes a parameterized PostgreSQL `UPDATE structures SET metadata = $1::jsonb, updated_at = now() WHERE town_id = $2::uuid AND building_id = $3::int`, and returns JSON status.
+- `web/nginx-town.conf.example`: Minimal `nginx-light` location snippet routing `/api/*.php` to the PHP-FPM Unix socket and serving generated static `.html` town downloads with gzip compression enabled.
+
+### 7. Client-Side Three-Map Interactive Renderer & Structure Inspector (`bundler.py` -> `town_map.html`)
+Build a clean tabbed interface inside the HTML file with a built-in "Export Current View (PNG/SVG)" button and an interactive **Structure Flyover & Editor**:
+- **Map 1 — 1980s Rotatable Elevation Relief (Vanilla WebGL):** Raw WebGL1/WebGL2 renderer (<15 KB, no Three.js) displaying the 128×128 heightfield as an orthographic 2.5D wireframe/contour mesh with quantized hypsometric bands, procedural shader contour lines, and mouse-drag rotation/tilt.
+- **Map 2 — Flat 2D Districts, Arterials & Geographic Features (Inline SVG):** Dissolved district boundaries, arterials, rail, water bodies, and curved `<textPath>` geographic labels.
+- **Map 3 — Detailed Flat 2D Road & Building Atlas (HTML5 `<canvas>` + Interactive Inspector):**
+  - Render all road hierarchies, parks, collision-checked labels, and color-coded building footprints with smooth pan and zoom.
+  - **Flyover (Hover) Tooltip:** Spatial grid/quadtree in vanilla JS so hovering over any building highlights its footprint and displays a floating tooltip showing its `building_id`, zone type, address, name, occupancy/jobs, and custom metadata fields (gracefully showing geometric/zone details if Stage 2 enrichment hasn't been run yet).
+  - **Click-to-Edit Side Drawer (Dual-Mode Save):** Clicking any building opens an inspector panel to edit its name, occupancy, notes, or custom key-value tags in real time:
+    - *Live Mode (when `--api-endpoint` is set and reachable via HTTP/HTTPS):* "Save to Database" button sends an `async/await` `fetch()` POST to `save_structure.php` with visual save confirmation.
+    - *Offline / Static Download Mode (always available, including `file://`):* "Export Edits (JSON / SQL)" downloads either a JSON diff (for `cli.py sync-edits`) or ready-to-run PostgreSQL `UPDATE` statements, plus an option to download an updated self-contained `.html` snapshot with the edits baked in.
+
+### 8. Deliverables & Verification
+- Organize cleanly into `prompt_ai.py`, `compiler.py`, `terrain.py`, `urban.py`, `enrich.py`, `db.py`, `bundler.py`, `cli.py`, `schema.sql`, and `web/` (`save_structure.php`, `nginx-town.conf.example`).
+- Include unit tests covering mocked Gemini responses, Stage 1 generation, Stage 2 enrichment, PostGIS WKT polygon generation/SQL export, and verify `town_map.html` renders all three maps and the hover/edit inspector cleanly offline.

@@ -1,0 +1,82 @@
+# ============================================================================
+# Town Map Generator — nginx-light configuration snippet
+# Paste inside your server {} block in /etc/nginx/sites-available/your-site
+# ============================================================================
+#
+# Assumes:
+#   - PHP-FPM is installed and running (php8-fpm.service)
+#   - Your document root is /var/www/html (adjust if different)
+#   - The save_structure.php file lives at <docroot>/api/save_structure.php
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# Block direct web access to internal PHP helper files
+# ---------------------------------------------------------------------------
+location ~ ^/api/_.*\.php$ {
+    return 404;
+}
+
+# ---------------------------------------------------------------------------
+# PHP-FPM handler — route /api/*.php requests to the FastCGI process manager
+# ---------------------------------------------------------------------------
+location ~ ^/api/.*\.php$ {
+    # Security: only process .php files that actually exist on disk.
+    try_files $uri =404;
+
+    # Unix socket path — adjust version suffix to match your installed package,
+    # e.g. php8.1-fpm.sock, php8.2-fpm.sock, php8.3-fpm.sock, ...
+    fastcgi_pass  unix:/run/php/php8-fpm.sock;
+
+    fastcgi_index index.php;
+
+    # Tell PHP-FPM the absolute path of the script to execute.
+    fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+
+    # Pull in the standard FastCGI parameters (QUERY_STRING, REQUEST_METHOD, …)
+    include fastcgi_params;
+
+    # Harden: do not expose PHP version in responses.
+    fastcgi_hide_header X-Powered-By;
+
+    # Allow enough time for procedural town generation via cli.py.
+    fastcgi_read_timeout 120s;
+}
+
+# ---------------------------------------------------------------------------
+# Generated town HTML maps — no caching (each map is unique per generation run)
+# ---------------------------------------------------------------------------
+location ~* \.html$ {
+    # Maps are generated per-run; never serve a stale cached copy.
+    add_header Cache-Control "no-store" always;
+
+    # Compress HTML on the fly to reduce transfer size.
+    gzip            on;
+    gzip_min_length 256;
+    gzip_types      text/html;
+
+    # Security headers
+    # Prevent MIME-type sniffing attacks.
+    add_header X-Content-Type-Options "nosniff" always;
+    # Disallow embedding in cross-origin iframes (clickjacking protection).
+    add_header X-Frame-Options "SAMEORIGIN" always;
+}
+
+# ---------------------------------------------------------------------------
+# Static assets in the web/ directory (CSS, JS, images, etc.)
+# ---------------------------------------------------------------------------
+location /web/ {
+    # Serve files directly from the web/ subdirectory.
+    alias /var/www/html/web/;   # Adjust to match your actual document root.
+
+    # Cache static assets aggressively; they are content-addressed or versioned.
+    expires     7d;
+    add_header  Cache-Control "public, immutable";
+
+    # Security headers (repeat here because nginx does not inherit add_header
+    # from sibling location blocks).
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+
+    # Return 404 for requests that don't map to a real file.
+    try_files $uri =404;
+}
